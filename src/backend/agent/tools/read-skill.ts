@@ -3,7 +3,11 @@ import path from "node:path";
 import { Type } from "typebox";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
 
-import { resolve_overlay_locales, type Locale } from "../../../domain/app-language";
+import {
+  resolve_overlay_locales,
+  type Locale,
+  type TranslationPromptLanguage,
+} from "../../../domain/app-language";
 import {
   default_native_fs,
   is_not_found_error,
@@ -21,25 +25,37 @@ const SKILL_RESOURCE_NOT_FOUND = "skill.resource_not_found";
 export function create_agent_read_skill_tool(
   get_skills: () => readonly AgentSkillDefinition[],
   get_locale: () => Locale = () => "zh-CN",
+  language: TranslationPromptLanguage = get_locale() === "zh-CN" ? "zh" : "en",
 ): ToolRegistration {
   return define_agent_tool({
     name: "read_skill",
     executionMode: "sequential",
-    description: [
-      "读取指定技能的正文或包内参考文件：",
-      "- `content` 是所读文件的内容。",
-      "- `base_url` 是以 `/` 结尾的技能包根目录 `file:` URL。",
-      "在后续 `workspace_run` 脚本中，将返回的 `base_url` 值赋给同名变量，再用 `await import(new URL('scripts/example.mjs', base_url).href)` 加载技能脚本。",
-    ].join("\n\n"),
+    description: (language === "en"
+      ? [
+          "Read the main body or an internal reference file of the specified skill:",
+          "- `content` is the contents of the file read.",
+          "- `base_url` is the `file:` URL of the skill package root directory, ending with `/`.",
+          "In subsequent `workspace_run` scripts, assign the returned `base_url` value to a variable of the same name, then load skill scripts with `await import(new URL('scripts/example.mjs', base_url).href)`.",
+        ]
+      : [
+          "读取指定技能的正文或包内参考文件：",
+          "- `content` 是所读文件的内容。",
+          "- `base_url` 是以 `/` 结尾的技能包根目录 `file:` URL。",
+          "在后续 `workspace_run` 脚本中，将返回的 `base_url` 值赋给同名变量，再用 `await import(new URL('scripts/example.mjs', base_url).href)` 加载技能脚本。",
+        ]
+    ).join("\n\n"),
     parameters: Type.Object(
       {
         name: Type.String({
-          description: "要读取的技能名称。",
+          description: language === "en" ? "Name of the skill to read." : "要读取的技能名称。",
           minLength: 1,
         }),
         path: Type.Optional(
           Type.String({
-            description: `技能包内的相对文件路径，使用 / 分隔，省略时读取 ${AGENT_SKILL_MAIN_FILE}。`,
+            description:
+              language === "en"
+                ? `Relative file path within the skill package separated by /; reads ${AGENT_SKILL_MAIN_FILE} when omitted.`
+                : `技能包内的相对文件路径，使用 / 分隔，省略时读取 ${AGENT_SKILL_MAIN_FILE}。`,
           }),
         ),
       },

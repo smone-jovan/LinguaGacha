@@ -47,6 +47,13 @@ it("按字节独立限制每路输出，超限文件不读入内存", () => {
     bytes: Buffer.byteLength(large),
     message: expect.any(String),
   });
+  const en_truncated = read_agent_process_output(directory, "out", "en");
+  expect(en_truncated).toEqual({
+    path: "out",
+    bytes: Buffer.byteLength(large),
+    message: "Output exceeded inline limit; read the log file as needed.",
+  });
+  expect("message" in en_truncated ? en_truncated.message : "").not.toMatch(/[\u4E00-\u9FFF]/u);
   expect(read).not.toHaveBeenCalledWith(path.join(directory, "out"));
   expect(read_agent_process_output(directory, "err")).toEqual({
     path: "err",

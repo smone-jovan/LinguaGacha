@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { validateToolArguments, type ToolCall } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vitest";
 
 import type { Locale } from "../../../domain/app-language";
@@ -210,6 +211,41 @@ describe("Agent 技能读取工具", () => {
         path: "scripts/linked/evil.mjs",
       },
     });
+  });
+
+  it("英文工具声明不含中文并随 locale 默认解析模板语言", () => {
+    const zh_tool = create_agent_read_skill_tool(() => []);
+    const en_from_locale = create_agent_read_skill_tool(
+      () => [],
+      () => "en-US",
+    );
+    const en_from_ja = create_agent_read_skill_tool(
+      () => [],
+      () => "ja-JP",
+    );
+    const en_explicit = create_agent_read_skill_tool(
+      () => [],
+      () => "zh-CN",
+      "en",
+    );
+
+    expect(zh_tool.description).toContain("读取指定技能");
+    for (const tool of [en_from_locale, en_from_ja, en_explicit]) {
+      const serialized = JSON.stringify({
+        description: tool.description,
+        parameters: tool.parameters,
+      });
+      expect(serialized).not.toMatch(/[\u4E00-\u9FFF]/u);
+      expect(serialized).toContain("base_url");
+      expect(
+        validateToolArguments(tool, {
+          type: "toolCall",
+          id: "read-en",
+          name: tool.name,
+          arguments: { name: "shared", path: "references/guide.md" },
+        } as ToolCall),
+      ).toEqual({ name: "shared", path: "references/guide.md" });
+    }
   });
 });
 

@@ -1,4 +1,5 @@
 import { ITEM_STATUSES } from "../../../domain/item";
+import type { TranslationPromptLanguage } from "../../../domain/app-language";
 import { Type } from "typebox";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
 import type { AgentBatchTranslationRequest } from "../../../domain/batch-translation";
@@ -52,47 +53,76 @@ export function create_agent_batch_item_translation_tool(
     thinking_downgrade: boolean,
     signal: AbortSignal,
   ) => Promise<BatchTaskResult>,
+  language: TranslationPromptLanguage = "zh",
 ): ToolRegistration {
   return define_agent_tool({
     name: "batch_item_translation",
-    description: [
-      "批量翻译当前工程的 `items`，成功译文直接提交到工程。",
-      "",
-      "### 执行",
-      "",
-      "- 一次传入全部目标，至少提供 `item_ids` 或 `item_statuses`。数组内取并集，两个条件取交集。",
-      "- 省略 `item_statuses` 会翻译指定 ID 的所有状态，包括已译、排除和跳过的条目。",
-      "- 工具逐批提交成功译文，失败条目保持原状。后续读取译文时刷新工作区快照。",
-      "- 批量翻译与同工程的翻译和写入互斥。遇到 `runtime.busy` 时等工程空闲后再发起，或告知用户。",
-      "- 用户停止任一批量工具后，本轮不要重启批量工具。",
-      "",
-      "### 结果",
-      "",
-      "|返回字段|含义|",
-      "|---|---|",
-      "|`status`|`done` 本轮结束、`stopped` 已停止、`error` 出错|",
-      "|`stop_source`|`user` 为用户停止，`parent` 为上层任务取消，`shutdown` 为运行环境关闭|",
-      "|`items`|本轮条目数，按 `failed` 和 `unfinished` 判断是否全部成功|",
-      "|`usage`|本轮耗时与 Token 用量|",
-    ].join("\n"),
+    description: (language === "en"
+      ? [
+          "Batch translate `items` of the current project; successful translations are committed directly to the project.",
+          "",
+          "### Execution",
+          "",
+          "- Pass all targets in a single call, providing at least `item_ids` or `item_statuses`. Values within each array are unioned, and the two filters are intersected.",
+          "- Omitting `item_statuses` translates all statuses for the specified IDs, including already translated, excluded, and skipped items.",
+          "- The tool commits successful translations in batches while failed items remain unchanged. Refresh the workspace snapshot when reading translations afterward.",
+          "- Batch translation is mutually exclusive with project translations and writes. On `runtime.busy`, wait until the project is idle before retrying, or inform the user.",
+          "- After the user stops any batch tool, do not restart batch tools in the current turn.",
+          "",
+          "### Results",
+          "",
+          "|Return Field|Meaning|",
+          "|---|---|",
+          "|`status`|`done` (run finished), `stopped` (stopped), `error` (failed)|",
+          "|`stop_source`|`user` (stopped by user), `parent` (cancelled by parent task), `shutdown` (environment shutdown)|",
+          "|`items`|Item counts for this run; check `failed` and `unfinished` to verify whether all succeeded|",
+          "|`usage`|Elapsed time and token usage for this run|",
+        ]
+      : [
+          "批量翻译当前工程的 `items`，成功译文直接提交到工程。",
+          "",
+          "### 执行",
+          "",
+          "- 一次传入全部目标，至少提供 `item_ids` 或 `item_statuses`。数组内取并集，两个条件取交集。",
+          "- 省略 `item_statuses` 会翻译指定 ID 的所有状态，包括已译、排除和跳过的条目。",
+          "- 工具逐批提交成功译文，失败条目保持原状。后续读取译文时刷新工作区快照。",
+          "- 批量翻译与同工程的翻译和写入互斥。遇到 `runtime.busy` 时等工程空闲后再发起，或告知用户。",
+          "- 用户停止任一批量工具后，本轮不要重启批量工具。",
+          "",
+          "### 结果",
+          "",
+          "|返回字段|含义|",
+          "|---|---|",
+          "|`status`|`done` 本轮结束、`stopped` 已停止、`error` 出错|",
+          "|`stop_source`|`user` 为用户停止，`parent` 为上层任务取消，`shutdown` 为运行环境关闭|",
+          "|`items`|本轮条目数，按 `failed` 和 `unfinished` 判断是否全部成功|",
+          "|`usage`|本轮耗时与 Token 用量|",
+        ]
+    ).join("\n"),
     parameters: Type.Object(
       {
         // `Number` 与 `multipleOf` 避免 SDK 的 `Integer` 转换把小数截断为另一个条目 ID。
         item_ids: Type.Optional(
           Type.Array(Type.Number({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER, multipleOf: 1 }), {
             minItems: 1,
-            description: "目标对象的 `item_id`",
+            description: language === "en" ? "Target `item_id` values" : "目标对象的 `item_id`",
           }),
         ),
         item_statuses: Type.Optional(
           Type.Array(Type.Enum(ITEM_STATUSES), {
             minItems: 1,
-            description: "目标对象的翻译状态 `status`",
+            description:
+              language === "en"
+                ? "Target translation `status` values"
+                : "目标对象的翻译状态 `status`",
           }),
         ),
         thinking_downgrade: Type.Optional(
           Type.Boolean({
-            description: "默认 `true`，降低思考等级。供应商明确拒绝降低时，设为 `false` 重试。",
+            description:
+              language === "en"
+                ? "Defaults to `true` to downgrade thinking level. Set to `false` and retry if the provider explicitly rejects the downgrade."
+                : "默认 `true`，降低思考等级。供应商明确拒绝降低时，设为 `false` 重试。",
           }),
         ),
       },

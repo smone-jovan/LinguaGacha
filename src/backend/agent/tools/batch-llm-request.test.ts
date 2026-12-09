@@ -47,3 +47,20 @@ it("按用途派发请求，无效参数在派发前拒绝", async () => {
   ])
     expect(() => validate(invalid)).toThrow();
 });
+
+it("英文工具声明无中文泄露且保持相同参数校验", () => {
+  const tool = create_agent_batch_llm_request_tool(vi.fn(), "en");
+  const serialized = JSON.stringify({
+    description: tool.description,
+    parameters: tool.parameters,
+  });
+  expect(serialized).not.toMatch(/[\u4E00-\u9FFF]/u);
+  expect(
+    validateToolArguments(tool, {
+      type: "toolCall",
+      id: "batch",
+      name: tool.name,
+      arguments: { model_usage: "agent", request_file: "work/requests.json" },
+    } as ToolCall),
+  ).toEqual({ model_usage: "agent", request_file: "work/requests.json" });
+});

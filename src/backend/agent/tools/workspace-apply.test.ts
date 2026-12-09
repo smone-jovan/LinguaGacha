@@ -23,4 +23,31 @@ describe("workspace_apply", () => {
     expect((await tool.execute({}, ...agent_tool_call("apply"))).details).toEqual(result);
     expect(apply_workspace).toHaveBeenCalledWith(undefined);
   });
+
+  it("英文工具声明无中文泄露，拒绝额外参数并透传英文语言参数", async () => {
+    const result = { status: "applied", changes: { items: { updated: 2 } } };
+    const apply_workspace = vi.fn<AgentWorkspacePort["apply_workspace"]>(async () => result);
+    const tool = create_agent_workspace_apply_tool(
+      {
+        workspace: { apply_workspace },
+        approval: { read_mode: () => "auto", wait_for_decision: vi.fn() },
+      },
+      "en",
+    );
+    const serialized = JSON.stringify({
+      description: tool.description,
+      parameters: tool.parameters,
+    });
+    expect(serialized).not.toMatch(/[\u4E00-\u9FFF]/u);
+    expect(() =>
+      validateToolArguments(tool, {
+        type: "toolCall",
+        id: "apply",
+        name: tool.name,
+        arguments: { target: "items" },
+      } as ToolCall),
+    ).toThrow();
+    expect((await tool.execute({}, ...agent_tool_call("apply-en"))).details).toEqual(result);
+    expect(apply_workspace).toHaveBeenCalledWith(undefined, "en");
+  });
 });

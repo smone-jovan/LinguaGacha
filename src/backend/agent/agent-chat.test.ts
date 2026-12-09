@@ -19,6 +19,8 @@ import {
   fauxProvider,
   fauxAssistantMessage,
   fauxToolCall,
+  getCurrentSystemPrompt,
+  getCurrentTools,
   type FauxResponseFactory,
 } from "@earendil-works/pi-ai";
 import { ProjectDatabase } from "../database/database-operations";
@@ -37,6 +39,7 @@ async function create_chat(
     tools?: ToolRegistration[];
     storage?: Storage;
     systemPrompt?: () => string;
+    workspacePrompt?: string | (() => string);
     chatId?: string;
   } = {},
 ) {
@@ -54,7 +57,8 @@ async function create_chat(
     models,
     tools: options.tools ?? [],
     systemPrompt: options.systemPrompt ?? (() => "测试系统指令"),
-    workspacePrompt: "<workspace_contract>测试工作区契约</workspace_contract>",
+    workspacePrompt:
+      options.workspacePrompt ?? "<workspace_contract>测试工作区契约</workspace_contract>",
     skillsPrompt: () => "",
     continueText: () => "继续",
     log,
@@ -1090,4 +1094,56 @@ it("缺少产品文档但已有 SDK 根会话时拒绝打开并报告结构无�
     await store.close();
     await database.close();
   }
+});
+
+it("workspacePrompt 回调与 update_tools 在回合之间动态更新工作区契约与工具声明", async () => {
+  let workspace_prompt = "<workspace_contract>ZH_CONTRACT</workspace_contract>";
+  const zh_tool = define_agent_tool({
+    name: "demo_tool",
+    description: "中文工具说明",
+    parameters: Type.Object({ query: Type.String({ description: "中文参数说明" }) }),
+    execute: async () => agent_tool_result({ ok: true }),
+  });
+  const en_tool = define_agent_tool({
+    name: "demo_tool",
+    description: "English tool description",
+    parameters: Type.Object({
+      query: Type.String({ description: "English parameter description" }),
+    }),
+    execute: async () => agent_tool_result({ ok: true }),
+  });
+  const { chat, provider } = await create_chat(undefined, {
+    tools: [zh_tool],
+    workspacePrompt: () => workspace_prompt,
+  });
+  const first_response = vi.fn<FauxResponseFactory>(() => fauxAssistantMessage("round-1"));
+  const second_response = vi.fn<FauxResponseFactory>(() => fauxAssistantMessage("round-2"));
+  provider.setResponses([first_response, second_response]);
+
+  await talk(chat, "first turn");
+  const first_context = first_response.mock.calls[0]![0];
+  expect(getCurrentSystemPrompt(first_context.messages)).toContain("ZH_CONTRACT");
+  expect(getCurrentTools(first_context.messages)).toMatchObject([
+    {
+      name: "demo_tool",
+      description: "中文工具说明",
+      parameters: { properties: { query: { description: "中文参数说明" } } },
+    },
+  ]);
+
+  workspace_prompt = "<workspace_contract>EN_CONTRACT</workspace_contract>";
+  chat.update_tools([en_tool]);
+
+  await talk(chat, "second turn");
+  const second_context = second_response.mock.calls[0]![0];
+  const second_system = getCurrentSystemPrompt(second_context.messages) ?? "";
+  expect(second_system).toContain("EN_CONTRACT");
+  expect(second_system).not.toContain("ZH_CONTRACT");
+  expect(getCurrentTools(second_context.messages)).toMatchObject([
+    {
+      name: "demo_tool",
+      description: "English tool description",
+      parameters: { properties: { query: { description: "English parameter description" } } },
+    },
+  ]);
 });

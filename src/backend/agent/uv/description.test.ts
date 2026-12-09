@@ -1,14 +1,18 @@
 import path from "node:path";
-import { it } from "vitest";
+import { expect, it } from "vitest";
 import { check_typescript } from "../../../test/typescript-fixture";
-import { format_uv_typescript_api } from "./description";
+import { format_uv_description, format_uv_typescript_api } from "./description";
 
-it("模型声明与公共 API 双向兼容，示例及错误参数可编译", () => {
-  const source = path.resolve("src/backend/agent/uv/types.ts").replaceAll("\\", "/");
-  check_typescript([
-    `
+it.each(["zh", "en"] as const)(
+  "模型声明与公共 API 双向兼容，示例及错误参数可编译 (%s)",
+  (language) => {
+    const source = path.resolve("src/backend/agent/uv/types.ts").replaceAll("\\", "/");
+    const description = format_uv_description(language);
+    if (language === "en") expect(description).not.toMatch(/[\u4E00-\u9FFF]/u);
+    check_typescript([
+      `
 import type { UvApi as ActualApi } from "${source}";
-${format_uv_typescript_api()}
+${format_uv_typescript_api(language)}
 declare const actual: ActualApi;
 const described: UvApi = actual;
 const implementation: ActualApi = uv;
@@ -22,5 +26,6 @@ const output: string = await uv.run(["--version"]);
 // @ts-expect-error 共享目录只读。
 uv.directory = "elsewhere";
 `,
-  ]);
-});
+    ]);
+  },
+);

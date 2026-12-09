@@ -153,6 +153,37 @@ describe("workspace_run", () => {
       tool.execute({ script: "throw 1;" }, ...agent_tool_call("failed")),
     ).rejects.toMatchObject({ cause: script_error, errors: [script_error, refresh_error] });
   });
+
+  it("英文模式声明无中文泄露且内嵌 TypeScript 声明可编译", () => {
+    const tool = create_agent_workspace_run_tool(
+      {
+        run: async () => ({ images: [], execution: workspace_execution() }),
+        refresh_skills: async () => {},
+      },
+      "en",
+    );
+    const serialized = JSON.stringify({
+      description: tool.description,
+      parameters: tool.parameters,
+    });
+    expect(serialized).not.toMatch(/[\u4E00-\u9FFF]/u);
+    const ts_blocks = [...tool.description.matchAll(/```ts\n([\s\S]*?)\n```/gu)].map(
+      (match) => match[1]!,
+    );
+    expect(ts_blocks.length).toBeGreaterThanOrEqual(5);
+    const project = ts_blocks.find((block) => block.includes("ProjectSourceInspection"))!;
+    const search = ts_blocks.find((block) => block.includes("declare module '@lg/search'"))!;
+    const ws = ts_blocks.find((block) => block.includes("declare const ws:"))!;
+    const npm_block = ts_blocks.find((block) => block.includes("interface NpmApi"))!;
+    const uv_block = ts_blocks.find((block) => block.includes("interface UvApi"))!;
+    check_typescript([
+      project.replace("declare module '@lg/project'", "declare namespace Project"),
+      search.replace("declare module '@lg/search'", "declare namespace Search"),
+      ws,
+      npm_block,
+      uv_block,
+    ]);
+  });
 });
 /** 注入工作区执行端口，刷新结果由会话集成测试验证。 */
 function create_tool(run: Parameters<typeof create_agent_workspace_run_tool>[0]["run"]) {

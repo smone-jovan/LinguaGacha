@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { TranslationPromptLanguage } from "../../../domain/app-language";
 import type { ParsedAgentWorkspaceChanges } from "./changes";
 import type { ProjectContentService } from "../../project/project-content-service";
 import type { AgentWorkspaceRejectedChange } from "../../project/agent-workspace-write";
@@ -16,6 +17,7 @@ export async function preview_file_changes(args: {
   parsed: ParsedAgentWorkspaceChanges;
   current: readonly { path: string; file_type: string }[];
   stale: boolean;
+  language?: TranslationPromptLanguage;
   resolve: (source: string) => string;
   inspect: ProjectContentService["inspect_sources"];
   inspect_create: ProjectContentService["inspect_file_create"];
@@ -51,7 +53,10 @@ export async function preview_file_changes(args: {
     ...other.map((row) => ({
       ...row,
       reason: "invalid_change" as const,
-      message: "文件变更需单独提交。",
+      message:
+        args.language === "en"
+          ? "File changes must be submitted separately."
+          : "文件变更需单独提交。",
     })),
   );
   // 拒绝定位保留原始输入路径，提交参数再解析成本机路径。

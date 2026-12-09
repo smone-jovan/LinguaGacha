@@ -1,5 +1,16 @@
 import { expect, it, vi } from "vitest";
-import { execute_doing_request } from "./doing";
+import { check_typescript } from "../../../test/typescript-fixture";
+import { describe_doing, execute_doing_request } from "./doing";
+
+it("英文模式声明可编译且无中文泄露", () => {
+  const zh = describe_doing("zh");
+  const en = describe_doing("en");
+  expect(zh).toContain("在界面上显示当前处理阶段");
+  expect(en).not.toMatch(/[\u4E00-\u9FFF]/u);
+  check_typescript([
+    `declare const ws: { ${en} }; await ws.setDoing("working"); await ws.setDoing(null);`,
+  ]);
+});
 
 it("校验并保存规范化阶段，`null` 清空", async () => {
   const write = vi.fn(async () => {});

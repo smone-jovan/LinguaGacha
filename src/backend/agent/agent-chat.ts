@@ -27,6 +27,7 @@ import {
   type SubmissionId,
   type TaskId,
   type TaskRecord,
+  type Registry,
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { lazyStream } from "@earendil-works/pi-ai/api/lazy";
@@ -154,7 +155,7 @@ type ChatOptions = {
   models: MutableModels;
   tools: ToolRegistration[];
   systemPrompt: () => string;
-  workspacePrompt: string;
+  workspacePrompt: string | (() => string);
   skillsPrompt: () => string;
   continueText: () => string;
   log: AgentRuntimeLog;
@@ -182,6 +183,7 @@ export class AgentChat {
   public state: Readonly<AgentChatData> = AgentChatDoc.definition.initial(null); // 只读提交快照，写入由 `Harness` 事务生成
   private readonly taskExecutions = new Map<TaskId, AgentExecution>(); // 仅跟踪在途任务，Hook 沿用创建任务时的执行身份
   private readonly pendingCompactionLogs = new Map<number, string>(); // 开始时固定原因，摘要写入后结算日志
+  private readonly registry: Registry<ToolRegistration> = createRegistry();
   private harness!: Harness;
   private conversation!: Conversation; // 已受理的活动分支
   private compactionReason: "manual" | "length" = "manual"; // 产品主动压缩补充触发原因，SDK 自动压缩沿用原原因
@@ -251,21 +253,20 @@ export class AgentChat {
     return execution;
   }
 
-  /** 装配 `Harness`、产品工具与提交订阅，遗留任务收尾后才交付会话。 */
-  public static async open(options: ChatOptions): Promise<AgentChat> {
-    const chat = new AgentChat(options);
-    const registry = createRegistry();
-    registry.install(
+  /** 将产品工具与提示词段安装进扩展注册表，重复调用时原地替换。 */
+  private install_extension(tools: readonly ToolRegistration[]): void {
+    const { options } = this;
+    this.registry.install(
       defineExtension({
         name: "linguagacha",
-        tools: options.tools.map((tool) => wrap_agent_tool(chat, tool)),
+        tools: tools.map((tool) => wrap_agent_tool(this, tool)),
         sections: [
           section(
             "preamble",
             async (_input, context) => {
               // 认证的异步准备先结束，随后各 section 才冻结本次请求的最新人格与技能目录。
-              await chat.models.getAuth(
-                chat.require_model(),
+              await this.models.getAuth(
+                this.require_model(),
                 context.abortSignal === undefined ? {} : { signal: context.abortSignal },
               );
               return options.systemPrompt();
@@ -273,13 +274,20 @@ export class AgentChat {
             { tag: false },
           ),
           section("cwd", () => options.cwd),
-          section("workspace_contract", () => options.workspacePrompt, { tag: false }),
+          section(
+            "workspace_contract",
+            () =>
+              typeof options.workspacePrompt === "function"
+                ? options.workspacePrompt()
+                : options.workspacePrompt,
+            { tag: false },
+          ),
           section("available_skills", () => options.skillsPrompt() || undefined, { tag: false }),
         ],
         hooks: [
           hook(GenerationTask, {
             onYield: (message, api) => {
-              chat.register_recovery(chat.taskExecutions.get(api.taskId), message, api.taskId);
+              this.register_recovery(this.taskExecutions.get(api.taskId), message, api.taskId);
               return undefined;
             },
             afterResponse: async (message, api) => {
@@ -288,28 +296,39 @@ export class AgentChat {
                 message.stopReason !== "error" &&
                 message.stopReason !== "aborted"
               )
-                chat.reset_recovery(chat.taskExecutions.get(api.taskId));
+                this.reset_recovery(this.taskExecutions.get(api.taskId));
             },
           }),
           hook(CompactionTask, {
             beforeCompact: async (compaction, api, context) => {
-              const execution = chat.taskExecutions.get(api.taskId);
+              const execution = this.taskExecutions.get(api.taskId);
               // `beforeCompact` 已确认摘要范围，此时持久化公开起点，恢复后沿用同一时间。
-              await chat.harness.commit(async (tx) => {
+              await this.harness.commit(async (tx) => {
                 const state = await tx.doc(AgentChatDoc, options.documentKey, null);
                 state.compactionStartedAt[api.taskId] ??= Date.now();
               }, context);
-              if (compaction.reason === "overflow") chat.consume_recovery(execution, "overflow");
+              if (compaction.reason === "overflow") this.consume_recovery(execution, "overflow");
             },
           }),
         ],
       }),
     );
+  }
+
+  /** 语言切换时原地替换扩展工具定义，后续请求立即使用最新声明。 */
+  public update_tools(tools: readonly ToolRegistration[]): void {
+    this.install_extension(tools);
+  }
+
+  /** 装配 `Harness`、产品工具与提交订阅，遗留任务收尾后才交付会话。 */
+  public static async open(options: ChatOptions): Promise<AgentChat> {
+    const chat = new AgentChat(options);
+    chat.install_extension(options.tools);
     chat.harness = await Harness.open(
       options.storage,
       {
         models: chat.models,
-        registry,
+        registry: chat.registry,
         settings: () => ({
           stream: { cacheRetention: "short" },
           compaction: {

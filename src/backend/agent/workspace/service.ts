@@ -25,6 +25,7 @@ import { decode_text_content } from "../../../shared/utils/text-tool";
 import { is_agent_file_url, resolve_agent_text_format } from "../../../shared/agent-workspace-file";
 import { resolve_workspace_image_mime } from "../../../shared/image-formats";
 
+import type { TranslationPromptLanguage } from "../../../domain/app-language";
 import type { PDFHost } from "../../../shared/pdf";
 import { random_id } from "../../../shared/utils/identifier";
 import { Readable } from "node:stream";
@@ -125,6 +126,7 @@ export type AgentWorkspaceRunInput = Readonly<{
   doing?: AgentWorkspaceRunRequest["doing"];
   output?: (output: AgentProcessOutputTail) => void;
   onFilesGenerated?: () => void; // 生成成功即通知本轮，即使脚本后续步骤失败。
+  language?: TranslationPromptLanguage;
 }>;
 
 type ActiveAgentWorkspace = {
@@ -671,6 +673,7 @@ export class AgentWorkspaceService {
               emitImage: image_output.emitImage,
               ...(request.search === undefined ? {} : { search: request.search }),
               ...(request.doing === undefined ? {} : { doing: request.doing }),
+              ...(request.language === undefined ? {} : { language: request.language }),
               packageSource: (source_signal) => this.options.packageSources.resolve(source_signal),
               inspectSources: async (sources, signal) => {
                 const resolved = sources.map((source) => this.resolve_source_path(source));
@@ -738,6 +741,7 @@ export class AgentWorkspaceService {
   /** 一次准备真实差异，按需等待审批，再把同一份差异交给跨 section 事务。 */
   public async apply_workspace(
     request_approval?: (summary: AgentPendingWriteSummary) => Promise<void>,
+    language: TranslationPromptLanguage = "zh",
   ): Promise<JsonRecord> {
     return await this.exclusive(async () => {
       const active = this.require_active();
@@ -766,7 +770,7 @@ export class AgentWorkspaceService {
         Object.values(parsed.files).some((rows) => rows.length) ||
         parsed.rejected.some((row) => row.scope === "files")
       )
-        return this.apply_files(active, parsed, request_approval);
+        return this.apply_files(active, parsed, request_approval, language);
       let preview: ReturnType<typeof resolve_agent_workspace_writes>;
       let all_rejected: AgentWorkspaceRejectedChange[];
       try {
@@ -865,6 +869,7 @@ export class AgentWorkspaceService {
     active: ActiveAgentWorkspace,
     parsed: ParsedAgentWorkspaceChanges,
     approve?: (summary: AgentPendingWriteSummary) => Promise<void>,
+    language: TranslationPromptLanguage = "zh",
   ): Promise<JsonRecord> {
     const preview = await preview_file_changes({
       parsed,
@@ -873,6 +878,7 @@ export class AgentWorkspaceService {
         .map((file) => ({ path: file.file_path, file_type: file.file_type })),
       stale:
         (active.revisions.files ?? 0) !== (this.options.cache.readSectionRevisions().files ?? 0),
+      language,
       resolve: (source) => this.resolve_source_path(source),
       inspect: this.options.files.inspect_sources.bind(this.options.files),
       inspect_create: this.options.files.inspect_file_create.bind(this.options.files),

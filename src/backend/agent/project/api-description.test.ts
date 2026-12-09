@@ -4,8 +4,9 @@ import { check_typescript } from "../../../test/typescript-fixture";
 import { format_project_typescript_api } from "./api-description";
 
 describe("@lg/project 模型声明", () => {
-  it("从运行时选项与结果 Schema 生成可编译声明", () => {
-    const declaration = format_project_typescript_api();
+  it.each(["zh", "en"] as const)("从运行时选项与结果 Schema 生成可编译声明 (%s)", (language) => {
+    const declaration = format_project_typescript_api(language);
+    if (language === "en") expect(declaration).not.toMatch(/[\u4E00-\u9FFF]/u);
     expect(declaration).toContain(
       "function generateFiles(options?: GenerateFilesOptions): Promise<TranslationFileGenerationResult>;",
     );

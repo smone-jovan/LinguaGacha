@@ -155,4 +155,21 @@ describe("Agent 条目批量翻译工具", () => {
       },
     });
   });
+
+  it("英文工具声明无中文泄露且保持相同参数校验", () => {
+    const tool = create_agent_batch_item_translation_tool(vi.fn(), "en");
+    const serialized = JSON.stringify({
+      description: tool.description,
+      parameters: tool.parameters,
+    });
+    expect(serialized).not.toMatch(/[\u4E00-\u9FFF]/u);
+    expect(
+      validateToolArguments(tool, {
+        type: "toolCall",
+        id: "batch",
+        name: tool.name,
+        arguments: { item_ids: [1], item_statuses: ["NONE"] },
+      } as ToolCall),
+    ).toEqual({ item_ids: [1], item_statuses: ["NONE"] });
+  });
 });

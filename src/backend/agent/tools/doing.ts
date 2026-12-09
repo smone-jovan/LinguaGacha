@@ -1,6 +1,7 @@
 import { Type } from "typebox";
 import { Check } from "typebox/value";
 
+import type { TranslationPromptLanguage } from "../../../domain/app-language";
 import { normalize_agent_doing } from "../../../shared/agent-doing";
 import { create_schema_renderer } from "../workspace/schema-description";
 import type { AgentWorkspaceRequestChannel } from "../workspace/runtime/request-channel";
@@ -15,12 +16,14 @@ export const WORKSPACE_DOING_REQUEST_SCHEMA = Type.Object(
 );
 
 /** 参数声明与父进程校验共用 Schema，状态归当前会话持有。 */
-export function describe_doing(): string {
-  const text = create_schema_renderer(new Map()).render(
+export function describe_doing(language: TranslationPromptLanguage = "zh"): string {
+  const text = create_schema_renderer(new Map(), { language }).render(
     WORKSPACE_DOING_REQUEST_SCHEMA.properties.text,
   );
   return [
-    "/** 在界面上显示当前处理阶段，内容跨回合保留，处理结束时传入 `null` 清除。 */",
+    language === "en"
+      ? "/** Displays the current processing stage in the UI; content persists across turns, pass `null` to clear when finished. */"
+      : "/** 在界面上显示当前处理阶段，内容跨回合保留，处理结束时传入 `null` 清除。 */",
     `setDoing(text: ${text}): Promise<void>;`,
   ].join("\n");
 }

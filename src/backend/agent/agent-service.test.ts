@@ -957,36 +957,58 @@ describe("AgentService", () => {
     agent_resource_fixture.system_prompt_loader.mockClear();
     agent_resource_fixture.personality_loader.mockClear();
 
-    // 1. 默认 ZH：使用 zh-CN system/personality/description 与根 SKILL.md
+    // 1. 默认 ZH：使用 zh-CN system/personality/description、中文 workspace_contract 与中文工具声明
     fake_agent_state.read_skill_call = { id: "read-zh", name: "sample" };
     await f.service.send_message({ text: "第一轮" });
     await wait_for_idle(f.service);
-    expect(fake_agent_state.system_prompts.at(-1)).toContain("system-zh-CN\n\npersonality-zh-CN");
-    expect(fake_agent_state.system_prompts.at(-1)).toContain(
-      "<description>根中文描述</description>",
-    );
+    const zh_system = fake_agent_state.system_prompts.at(-1) ?? "";
+    const zh_contract = zh_system.match(/<workspace_contract>[\s\S]*?<\/workspace_contract>/u)?.[0];
+    const zh_tools = getCurrentTools(fake_agent_state.model_contexts.at(-1)!);
+    expect(zh_system).toContain("system-zh-CN\n\npersonality-zh-CN");
+    expect(zh_system).toContain("<description>根中文描述</description>");
+    expect(zh_contract).toContain("工作区脚本通过全局");
+    expect(zh_tools.map((tool) => tool.name).toSorted()).toEqual([
+      "ask_user",
+      "batch_item_translation",
+      "batch_llm_request",
+      "read_skill",
+      "workspace_apply",
+      "workspace_run",
+    ]);
+    expect(JSON.stringify(zh_tools)).toMatch(/[\u4E00-\u9FFF]/u);
     expect(read_tool_output(f.service, "read-zh")).toMatchObject({
       path: "SKILL.md",
       base_url: expected_base_url,
       content: expect.stringContaining("ZH SKILL BODY"),
     });
 
-    // 2. 切换 EN：system/personality/description 与 read_skill 均切换为 en-US，base_url 保持根目录
+    // 2. 切换 EN：system/personality/description、workspace_contract、全部工具与 read_skill 均切换为英文且无中文泄露
     f.set_app_language("EN");
     fake_agent_state.read_skill_call = { id: "read-en", name: "sample" };
     await f.service.send_message({ text: "第二轮" });
     await wait_for_idle(f.service);
-    expect(fake_agent_state.system_prompts.at(-1)).toContain("system-en-US\n\npersonality-en-US");
-    expect(fake_agent_state.system_prompts.at(-1)).toContain(
-      "<description>EN Overlay Description</description>",
-    );
+    const en_system = fake_agent_state.system_prompts.at(-1) ?? "";
+    const en_contract = en_system.match(/<workspace_contract>[\s\S]*?<\/workspace_contract>/u)?.[0];
+    const en_tools = getCurrentTools(fake_agent_state.model_contexts.at(-1)!);
+    expect(en_system).toContain("system-en-US\n\npersonality-en-US");
+    expect(en_system).toContain("<description>EN Overlay Description</description>");
+    expect(en_contract).toContain("Workspace scripts access project snapshots");
+    expect(en_contract).not.toMatch(/[\u4E00-\u9FFF]/u);
+    expect(en_tools).toHaveLength(6);
+    for (const tool of en_tools) {
+      const serialized = JSON.stringify({
+        description: tool.description,
+        parameters: tool.parameters,
+      });
+      expect(serialized, `tool ${tool.name} leaked CJK`).not.toMatch(/[\u4E00-\u9FFF]/u);
+    }
     expect(read_tool_output(f.service, "read-en")).toMatchObject({
       path: "SKILL.md",
       base_url: expected_base_url,
       content: expect.stringContaining("EN SKILL BODY"),
     });
 
-    // 3. 切换 JA：skillsPrompt 与 read_skill 回退 en-US，同时保留用户人格覆盖优先级
+    // 3. 切换 JA：skillsPrompt、read_skill、workspace_contract 与全部工具沿用英文模板，同时保留用户人格覆盖优先级
     f.set_app_language("JA");
     f.set_personality("custom-user-override");
     fake_agent_state.read_skill_call = {
@@ -996,17 +1018,40 @@ describe("AgentService", () => {
     };
     await f.service.send_message({ text: "第三轮" });
     await wait_for_idle(f.service);
-    expect(fake_agent_state.system_prompts.at(-1)).toContain(
-      "system-ja-JP\n\ncustom-user-override",
-    );
-    expect(fake_agent_state.system_prompts.at(-1)).toContain(
-      "<description>EN Overlay Description</description>",
-    );
+    const ja_system = fake_agent_state.system_prompts.at(-1) ?? "";
+    const ja_contract = ja_system.match(/<workspace_contract>[\s\S]*?<\/workspace_contract>/u)?.[0];
+    const ja_tools = getCurrentTools(fake_agent_state.model_contexts.at(-1)!);
+    expect(ja_system).toContain("system-ja-JP\n\ncustom-user-override");
+    expect(ja_system).toContain("<description>EN Overlay Description</description>");
+    expect(ja_contract).toContain("Workspace scripts access project snapshots");
+    expect(ja_contract).not.toMatch(/[\u4E00-\u9FFF]/u);
+    for (const tool of ja_tools) {
+      const serialized = JSON.stringify({
+        description: tool.description,
+        parameters: tool.parameters,
+      });
+      expect(serialized, `tool ${tool.name} leaked CJK`).not.toMatch(/[\u4E00-\u9FFF]/u);
+    }
     expect(read_tool_output(f.service, "read-ja-ref")).toMatchObject({
       path: "references/guide.md",
       base_url: expected_base_url,
       content: "EN GUIDE",
     });
+
+    // 4. 切回 ZH：workspace_contract 与全部工具恢复中文说明
+    f.set_app_language("ZH");
+    fake_agent_state.read_skill_call = null;
+    await f.service.send_message({ text: "第四轮" });
+    await wait_for_idle(f.service);
+    const back_zh_system = fake_agent_state.system_prompts.at(-1) ?? "";
+    const back_zh_contract = back_zh_system.match(
+      /<workspace_contract>[\s\S]*?<\/workspace_contract>/u,
+    )?.[0];
+    const back_zh_tools = getCurrentTools(fake_agent_state.model_contexts.at(-1)!);
+    expect(back_zh_contract).toContain("工作区脚本通过全局");
+    expect(back_zh_tools.find((tool) => tool.name === "read_skill")?.description).toContain(
+      "读取指定技能",
+    );
     expect(agent_resource_fixture.system_prompt_loader).not.toHaveBeenCalled();
     expect(agent_resource_fixture.personality_loader).not.toHaveBeenCalled();
 

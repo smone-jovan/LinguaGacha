@@ -1,12 +1,16 @@
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { check_typescript } from "../../../../test/typescript-fixture";
 import { format_agent_workspace_typescript_api } from "./api-description";
 
 describe("Agent Workspace 工具说明投影", () => {
-  it("生成声明可用于读取契约和调用宿主，缺少必填参数时报错", () => {
-    check_typescript([
-      `${format_agent_workspace_typescript_api()}
+  it.each(["zh", "en"] as const)(
+    "生成声明可用于读取契约和调用宿主，缺少必填参数时报错 (%s)",
+    (language) => {
+      const api = format_agent_workspace_typescript_api(language);
+      if (language === "en") expect(api).not.toMatch(/[\u4E00-\u9FFF]/u);
+      check_typescript([
+        `${api}
 ws.emitImage("work/page.png");
 const doing: Promise<void> = ws.setDoing("检查章节");
 ws.setDoing(null);
@@ -36,6 +40,7 @@ ws.doing("检查章节");
 // @ts-expect-error 领域能力不属于 ws。
 ws.host({ kind: "print_pdf" });
 `,
-    ]);
-  });
+      ]);
+    },
+  );
 });

@@ -109,6 +109,24 @@ describe("ask_user 工具", () => {
       ),
     ).rejects.toThrow('"code":"invalid_question"');
   });
+
+  it("英文工具声明无中文泄露且保持相同参数校验", () => {
+    const tool = create_agent_ask_user_tool({ wait_for_answer: vi.fn() }, "en");
+    const serialized = JSON.stringify({
+      description: tool.description,
+      parameters: tool.parameters,
+    });
+    expect(serialized).not.toMatch(/[\u4E00-\u9FFF]/u);
+    expect(() =>
+      validateToolArguments(tool, tool_call({ prompt: "Choose", options: [] })),
+    ).toThrow();
+    expect(() =>
+      validateToolArguments(
+        tool,
+        tool_call({ prompt: "Choose", options: [{ id: "only", label: "Proceed" }] }),
+      ),
+    ).not.toThrow();
+  });
 });
 
 function tool_call(args: unknown): ToolCall {

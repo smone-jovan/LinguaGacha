@@ -1,9 +1,13 @@
-import { it } from "vitest";
+import { expect, it } from "vitest";
 import { check_typescript } from "../../../test/typescript-fixture";
-import { SEARCH_DESCRIPTION } from "./description";
+import { format_search_description, SEARCH_DESCRIPTION } from "./description";
 
-it("搜索声明可独立编译，仅接受查询并公开 HTTP 响应", () => {
-  const declaration = /```ts\n([\s\S]*?)\n```/u.exec(SEARCH_DESCRIPTION)![1]!;
+it.each([
+  { label: "zh", description: SEARCH_DESCRIPTION },
+  { label: "en", description: format_search_description("en") },
+] as const)("搜索声明可独立编译，仅接受查询并公开 HTTP 响应 ($label)", ({ label, description }) => {
+  if (label === "en") expect(description).not.toMatch(/[\u4E00-\u9FFF]/u);
+  const declaration = /```ts\n([\s\S]*?)\n```/u.exec(description)![1]!;
   check_typescript([
     `${declaration.replace("declare module '@lg/search'", "declare namespace Search")}
       const response = await Search.search({query: '查询'});

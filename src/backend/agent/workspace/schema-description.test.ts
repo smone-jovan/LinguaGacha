@@ -1,8 +1,13 @@
 import { Type, type TSchema } from "typebox";
 import { describe, expect, it } from "vitest";
 
+import { TRANSLATION_PROMPT_SLICE_SCHEMA } from "../../../domain/prompt";
+import { SOURCE_INSPECTION_SCHEMA } from "../../../shared/project-file-changes";
 import { check_typescript } from "../../../test/typescript-fixture";
+import { AGENT_WORKSPACE_FILE_SCHEMAS, AGENT_WORKSPACE_FP_SCHEMA } from "./schema";
 import { create_schema_renderer } from "./schema-description";
+
+const CJK_RE = /[\u4E00-\u9FFF]/u;
 
 describe("工作区 Schema 说明", () => {
   it("拒绝无法表达的校验约束，避免生成比运行时更宽松的说明", () => {
@@ -92,5 +97,69 @@ describe("工作区 Schema 说明", () => {
     expect(declaration).toContain("[key: string]: Array<Entry>");
     expect(declaration).toContain("id: string;\n  [key: string]: unknown");
     expect(declaration).toContain("文本 *\\/ 后续");
+  });
+
+  it("英文模式翻译全部约束、内置 Schema 说明且保持文件名不断行与零中文输出", () => {
+    const schema = Type.Object(
+      {
+        id: Type.Integer({ minimum: 1 }),
+        count: Type.Number({ exclusiveMinimum: 0, maximum: 10 }),
+        tags: Type.Array(Type.String({ minLength: 2, maxLength: 8, pattern: "^[a-z]+$" }), {
+          minItems: 1,
+          maxItems: 5,
+          uniqueItems: true,
+        }),
+        mode: Type.Optional(Type.String({ default: "auto" })),
+        target: AGENT_WORKSPACE_FILE_SCHEMAS.deletes.properties.file_path,
+      },
+      { additionalProperties: false, minProperties: 2 },
+    );
+    const standard = create_schema_renderer(
+      new Map<TSchema, string>([
+        [schema, "Sample"],
+        [AGENT_WORKSPACE_FP_SCHEMA, "Fingerprint"],
+        [SOURCE_INSPECTION_SCHEMA, "Inspection"],
+        [TRANSLATION_PROMPT_SLICE_SCHEMA, "PromptSlice"],
+      ]),
+      { language: "en" },
+    ).declarations();
+    for (const expected of [
+      "/** Objects accept declared fields only. Objects with index signatures allow additional fields whose values must match the index signature type. */",
+      "integer",
+      "min: 1",
+      "gt: 0",
+      "max: 10",
+      "minItems: 1",
+      "maxItems: 5",
+      "minLength: 2",
+      "maxLength: 8",
+      "minProperties: 2",
+      'pattern: "^[a-z]+$"',
+      'default: "auto"',
+      "uniqueItems: true",
+      "Target asset, copied from `files` in `project_meta.json`.",
+    ]) {
+      expect(standard).toContain(expected);
+    }
+    expect(standard).not.toMatch(CJK_RE);
+    check_typescript([standard]);
+
+    const compact = create_schema_renderer(new Map([[schema, "CompactSample"]]), {
+      compact: true,
+      language: "en",
+    }).declarations();
+    for (const expected of [
+      "integer; ≥1",
+      ">0; ≤10",
+      "items≥1; items≤5; unique items",
+      'length≥2; length≤8; pattern "^[a-z]+$"',
+      'default "auto"',
+      "fields≥2",
+      "Target asset, copied from `files` in `project_meta.json`.; length≥1",
+    ]) {
+      expect(compact).toContain(expected);
+    }
+    expect(compact).not.toMatch(CJK_RE);
+    check_typescript([compact]);
   });
 });

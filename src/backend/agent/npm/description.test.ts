@@ -1,14 +1,18 @@
 import path from "node:path";
-import { it } from "vitest";
+import { expect, it } from "vitest";
 import { check_typescript } from "../../../test/typescript-fixture";
-import { format_npm_typescript_api } from "./description";
+import { format_npm_description, format_npm_typescript_api } from "./description";
 
-it("模型声明与公共 API 双向兼容，示例及错误参数可编译", () => {
-  const source = path.resolve("src/backend/agent/npm/types.ts").replaceAll("\\", "/");
-  check_typescript([
-    `
+it.each(["zh", "en"] as const)(
+  "模型声明与公共 API 双向兼容，示例及错误参数可编译 (%s)",
+  (language) => {
+    const source = path.resolve("src/backend/agent/npm/types.ts").replaceAll("\\", "/");
+    const description = format_npm_description(language);
+    if (language === "en") expect(description).not.toMatch(/[\u4E00-\u9FFF]/u);
+    check_typescript([
+      `
 import type { NpmApi as ActualApi } from "${source}";
-${format_npm_typescript_api()}
+${format_npm_typescript_api(language)}
 declare const actual: ActualApi;
 const described: NpmApi = actual;
 const implementation: ActualApi = npm;
@@ -21,5 +25,6 @@ const output: string = await npm.run(["--version"]);
 // @ts-expect-error 共享目录只读。
 npm.directory = "elsewhere";
 `,
-  ]);
-});
+    ]);
+  },
+);

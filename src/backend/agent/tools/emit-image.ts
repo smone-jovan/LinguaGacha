@@ -1,4 +1,5 @@
 import { Check } from "typebox/value";
+import type { TranslationPromptLanguage } from "../../../domain/app-language";
 import {
   AGENT_IMAGE_DEFAULT_MAX_EDGE,
   AGENT_IMAGE_MAX_EDGE,
@@ -33,10 +34,14 @@ export const WORKSPACE_IMAGE_REQUEST_SCHEMA = Type.Object(
 );
 
 /** 模型声明与校验复用图片选项。 */
-export function describe_emit_image(): string {
+export function describe_emit_image(language: TranslationPromptLanguage = "zh"): string {
+  const comment =
+    language === "en"
+      ? `/** Emits a local image file (PNG, JPEG, WebP, BMP, AVIF, GIF); \`path\` is an absolute path or workspace-relative path, up to ${AGENT_WORKSPACE_RUNTIME_POLICY.imageCount} images per run. */`
+      : `/** 输出本机图片文件（PNG、JPEG、WebP、BMP、AVIF、GIF），\`path\` 为绝对路径或工作区相对路径，每次最多 ${AGENT_WORKSPACE_RUNTIME_POLICY.imageCount} 张 */`;
   return (
-    `/** 输出本机图片文件（PNG、JPEG、WebP、BMP、AVIF、GIF），\`path\` 为绝对路径或工作区相对路径，每次最多 ${AGENT_WORKSPACE_RUNTIME_POLICY.imageCount} 张 */\n` +
-    `emitImage(path: string, options?: ${create_schema_renderer(new Map()).render(WORKSPACE_IMAGE_OPTIONS_SCHEMA)}): Promise<void>;`
+    `${comment}\n` +
+    `emitImage(path: string, options?: ${create_schema_renderer(new Map(), { language }).render(WORKSPACE_IMAGE_OPTIONS_SCHEMA)}): Promise<void>;`
   );
 }
 /** 只借用请求通道，执行状态由父进程持有。 */

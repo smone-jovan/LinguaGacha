@@ -57,3 +57,40 @@ it.each([
   expect(result.rejected.map((row) => row.reason)).toEqual(reasons);
   expect(result.rejected.map((row) => row.line)).toEqual(reasons.length === 2 ? [1, 2] : [1]);
 });
+
+it("英文模式混入非文件变更时返回英文拒绝提示且无中文泄露", async () => {
+  const parsed: ParsedAgentWorkspaceChanges = {
+    batch: {
+      ...create_empty_agent_workspace_intent_batch(),
+      items: [{ item_id: 1, fp: "test", line: 1, update: { dst: "translation" } }],
+    },
+    files: {
+      replaces: [],
+      creates: [{ source_path: "work/input.txt", line: 1 }],
+      updates: [],
+      deletes: [],
+    },
+    rejected: [],
+  };
+  const result = await preview_file_changes({
+    parsed,
+    current: [{ path: "script.txt", file_type: "TXT" }],
+    stale: false,
+    language: "en",
+    resolve: (source) => source,
+    inspect: async () => [],
+    inspect_create: async ({ source_path }) => [
+      { source_path, file_path: "input.txt", source: { kind: "file" } },
+    ],
+  });
+  expect(result.rejected).toEqual([
+    expect.objectContaining({
+      scope: "items",
+      op: "update",
+      line: 1,
+      reason: "invalid_change",
+      message: "File changes must be submitted separately.",
+    }),
+  ]);
+  expect(JSON.stringify(result.rejected)).not.toMatch(/[\u4E00-\u9FFF]/u);
+});

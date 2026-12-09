@@ -29,7 +29,13 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { isDeepStrictEqual } from "node:util";
 import { AgentChat, type AgentExecution, type AgentSubmitOptions } from "./agent-chat";
 
-import { LOCALES, resolve_app_locale, type Locale } from "../../domain/app-language";
+import {
+  LOCALES,
+  resolve_app_locale,
+  resolve_prompt_template_language,
+  type Locale,
+  type TranslationPromptLanguage,
+} from "../../domain/app-language";
 import { is_json_record, type JsonRecord, type JsonSnapshot } from "../../domain/json";
 import {
   AGENT_CHAT_EVENT_TOPIC,
@@ -79,7 +85,18 @@ import { AgentRuntimeLog, type AgentStopReason, type AgentLogStatus } from "./ag
 
 const AGENT_TOKEN_SPEED_PUBLISH_INTERVAL_MS = 250;
 const AGENT_TOKEN_SPEED_DECIMAL_PLACES = 2;
-const AGENT_WORKSPACE_CONTRACT_PROMPT = format_agent_workspace_contract_prompt();
+const workspace_contract_prompts = new Map<TranslationPromptLanguage, string>();
+
+/** 按模板语言按需生成并缓存工作区契约正文，避免在每次请求重复拼装。 */
+function read_workspace_contract_prompt(language: TranslationPromptLanguage): string {
+  let prompt = workspace_contract_prompts.get(language);
+  if (prompt === undefined) {
+    prompt = format_agent_workspace_contract_prompt(language);
+    workspace_contract_prompts.set(language, prompt);
+  }
+  return prompt;
+}
+
 const EMPTY_AGENT_CONTEXT = Object.freeze({ tokens: null, compactable: false, limits: null });
 const EMPTY_AGENT_USAGE = Object.freeze({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
 
@@ -206,6 +223,7 @@ export class AgentService {
     return id;
   }
   private chat: AgentChat | null = null;
+  private chat_tool_language: TranslationPromptLanguage | null = null;
   private model_config: ModelConfig | null = null; // 当前主模型配置供批量翻译跟随解析
   private run: AgentRun | null = null;
   private readonly input_commands = new Map<
@@ -1176,6 +1194,17 @@ export class AgentService {
     if (api !== "antigravity-acp") return this.options.acp?.streams.close_session(this.chat_id);
   }
 
+  /** 若界面模板语言已变化，在提交下一轮请求前同步替换当前会话的工具声明。 */
+  private sync_chat_language(chat: AgentChat): void {
+    const next_language = resolve_prompt_template_language(
+      this.settings.read_setting().app_language,
+    );
+    if (this.chat_tool_language === next_language) return;
+    const get_locale = (): Locale => resolve_app_locale(this.settings.read_setting().app_language);
+    chat.update_tools(this.create_tools(this.chat_id, get_locale, next_language));
+    this.chat_tool_language = next_language;
+  }
+
   /** 预检只固定请求配置，调用者选择写入当前分支或候选分支。 */
   private prepare_model(chat: AgentChat): ReturnType<typeof register_agent_model> {
     const resolved = register_agent_model(
@@ -1194,6 +1223,7 @@ export class AgentService {
         : undefined,
     );
     this.model_config = resolved.model_config;
+    this.sync_chat_language(chat);
     return resolved;
   }
   /** 会话创建时绑定宿主能力，动态提示在真实请求准备完成后读取。 */
@@ -1202,6 +1232,7 @@ export class AgentService {
     const models = createModels();
     const chat_id = this.chat_id; // 工具和运行日志固定使用创建时的对话身份。
     const get_locale = (): Locale => resolve_app_locale(this.settings.read_setting().app_language);
+    const language = resolve_prompt_template_language(this.settings.read_setting().app_language);
     const log = new AgentRuntimeLog(this.log_manager.scope({ chat_id }), chat_id);
     const chat = await AgentChat.open({
       documentKey,
@@ -1209,7 +1240,7 @@ export class AgentService {
       readBatch: (read) => this.store.read_batch(read),
       cwd: this.workspace.root_path,
       models,
-      tools: this.create_tools(chat_id, get_locale),
+      tools: this.create_tools(chat_id, get_locale, language),
       continueText: () => this.read_continue_text(),
       systemPrompt: () => {
         const localized = resources.resolveLocalized(get_locale());
@@ -1219,7 +1250,10 @@ export class AgentService {
           typeof override === "string" ? override : localized.defaultPersonality,
         );
       },
-      workspacePrompt: AGENT_WORKSPACE_CONTRACT_PROMPT,
+      workspacePrompt: () =>
+        read_workspace_contract_prompt(
+          resolve_prompt_template_language(this.settings.read_setting().app_language),
+        ),
       skillsPrompt: () =>
         format_agent_skills_for_system_prompt(this.skills.get_current(), get_locale()),
       log,
@@ -1229,10 +1263,15 @@ export class AgentService {
         if (this.chat === closing) this.decisions.reset();
       },
     });
+    this.chat_tool_language = language;
     return chat;
   }
   /** 产品工具复用后端服务与当前租约，统一经过错误和参数边界。 */
-  private create_tools(chat_id: string, get_locale: () => Locale) {
+  private create_tools(
+    chat_id: string,
+    get_locale: () => Locale,
+    language: TranslationPromptLanguage,
+  ) {
     return [
       create_agent_batch_llm_request_tool(async (input, signal) => {
         const execution = this.require_execution();
@@ -1271,7 +1310,7 @@ export class AgentService {
             execution.batchStopped = true;
           throw error;
         }
-      }),
+      }, language),
       create_agent_batch_item_translation_tool(async (request, thinking_downgrade, signal) => {
         const execution = this.require_execution();
         // 用户停止后本轮不再启动翻译，明确拒绝以免把上次运行的事实当作本次结果。
@@ -1308,59 +1347,69 @@ export class AgentService {
             execution.batchStopped = true;
           throw error;
         }
-      }),
-      create_agent_ask_user_tool({
-        wait_for_answer: (id, question, signal) =>
-          this.decisions.wait_for_question(id, question, signal),
-      }),
-      create_agent_workspace_run_tool({
-        run: async ({ script, timeoutMs, callId }, signal) => {
-          const execution = this.require_execution();
-          const entry_id = this.require_chat().view.tool_entry_id(callId)!; // 工具入口已等待投影完成
-          try {
-            return await this.workspace.run(
-              {
-                script,
-                timeoutMs,
-                search: create_search_port(this.settings.read_setting()),
-                doing: async (text) => {
-                  signal.throwIfAborted();
-                  this.assert_execution(execution);
-                  await this.require_chat().change((state) => {
+      }, language),
+      create_agent_ask_user_tool(
+        {
+          wait_for_answer: (id, question, signal) =>
+            this.decisions.wait_for_question(id, question, signal),
+        },
+        language,
+      ),
+      create_agent_workspace_run_tool(
+        {
+          run: async ({ script, timeoutMs, callId }, signal) => {
+            const execution = this.require_execution();
+            const entry_id = this.require_chat().view.tool_entry_id(callId)!; // 工具入口已等待投影完成
+            try {
+              return await this.workspace.run(
+                {
+                  script,
+                  timeoutMs,
+                  search: create_search_port(this.settings.read_setting()),
+                  doing: async (text) => {
                     signal.throwIfAborted();
                     this.assert_execution(execution);
-                    state.doing = text;
-                  });
+                    await this.require_chat().change((state) => {
+                      signal.throwIfAborted();
+                      this.assert_execution(execution);
+                      state.doing = text;
+                    });
+                  },
+                  output: (tail) => {
+                    if (
+                      this.execution !== execution ||
+                      execution.controller.signal.aborted ||
+                      signal.aborted
+                    )
+                      return;
+                    this.run_output = Object.freeze({ entryId: entry_id, ...tail });
+                    this.publish_snapshot();
+                  },
+                  onFilesGenerated: () => {
+                    execution.filesExported = true;
+                  },
+                  language,
                 },
-                output: (tail) => {
-                  if (
-                    this.execution !== execution ||
-                    execution.controller.signal.aborted ||
-                    signal.aborted
-                  )
-                    return;
-                  this.run_output = Object.freeze({ entryId: entry_id, ...tail });
-                  this.publish_snapshot();
-                },
-                onFilesGenerated: () => {
-                  execution.filesExported = true;
-                },
-              },
-              signal,
-            );
-          } finally {
-            // `sequential` 让整轮工具串行，观察又在 run 返回前停止，此时的运行输出只属于本次调用。
-            this.run_output = null;
-            this.publish_snapshot();
-          }
+                signal,
+              );
+            } finally {
+              // `sequential` 让整轮工具串行，观察又在 run 返回前停止，此时的运行输出只属于本次调用。
+              this.run_output = null;
+              this.publish_snapshot();
+            }
+          },
+          refresh_skills: () => this.skills.refresh(),
         },
-        refresh_skills: () => this.skills.refresh(),
-      }),
-      create_agent_workspace_apply_tool({
-        workspace: this.workspace,
-        approval: this.workspace_approval_port(),
-      }),
-      create_agent_read_skill_tool(() => this.skills.get_current(), get_locale),
+        language,
+      ),
+      create_agent_workspace_apply_tool(
+        {
+          workspace: this.workspace,
+          approval: this.workspace_approval_port(),
+        },
+        language,
+      ),
+      create_agent_read_skill_tool(() => this.skills.get_current(), get_locale, language),
     ];
   }
   /** 每个可见增量参与速度统计，公开速度按时间窗口合并。 */
@@ -1514,6 +1563,7 @@ export class AgentService {
     const execution = run?.execution;
     if (execution !== undefined) this.cancel_execution(chat, execution, reason);
     this.chat = null;
+    this.chat_tool_language = null;
     this.workspace.cancel_uploads();
     this.workspace.invalidate_links();
     this.decisions.reset();

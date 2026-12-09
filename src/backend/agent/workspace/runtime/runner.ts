@@ -29,6 +29,7 @@ import {
   type AgentExecutionRuntime,
 } from "../../execution/runtime";
 import type { Supervisor } from "../../../../native/supervisor";
+import type { TranslationPromptLanguage } from "../../../../domain/app-language";
 import { read_agent_process_output } from "../../process-output";
 import type { AgentImageOptions } from "../../../../shared/agent-image";
 import { default_native_fs } from "../../../../native/native-fs";
@@ -54,6 +55,7 @@ export type AgentWorkspaceRunRequest = AgentExecutionRequest &
     emitImage?: (path: string, signal: AbortSignal, options?: AgentImageOptions) => Promise<void>;
     doing?: (text: string | null) => Promise<void>; // 本次执行借用会话写入口，不持有状态副本
     packageSource?: (signal: AbortSignal) => Promise<PackageSource>; // 应用共用的默认源查询
+    language?: TranslationPromptLanguage;
   }>;
 
 type WorkspaceProcessResult = {
@@ -188,8 +190,8 @@ export class AgentWorkspaceRunner {
       scriptPath: request.scriptPath,
       exitCode: process_result.exitCode,
       signal: process_result.signal,
-      stdout: read_agent_process_output(workspace_path, request.stdoutPath),
-      stderr: read_agent_process_output(workspace_path, request.stderrPath),
+      stdout: read_agent_process_output(workspace_path, request.stdoutPath, request.language),
+      stderr: read_agent_process_output(workspace_path, request.stderrPath, request.language),
     };
     if (process_result.failure !== undefined)
       throw new AgentWorkspaceRunError(process_result.failure, execution);
